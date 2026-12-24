@@ -17,7 +17,7 @@ public sealed partial class App : Application
         {
             var session = Program.Session;
             var spec = session.Spec;
-            var window = new Window { Title = "KED Studio", Content = new TextBlock { Text = spec.Name } };
+            var window = new CompanionWindow(session);
             desktop.MainWindow = window;
             var stop = new CancellationTokenSource();
             desktop.Exit += (_,_) => stop.Cancel();
