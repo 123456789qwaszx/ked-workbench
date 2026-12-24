@@ -1,4 +1,4 @@
-param([string]$Destination, [switch]$NoZip, [Parameter(ValueFromRemainingArguments)] [string[]]$Options)
+﻿param([string]$Destination, [switch]$NoZip, [Parameter(ValueFromRemainingArguments)] [string[]]$Options)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
