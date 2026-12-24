@@ -32,7 +32,7 @@ public sealed partial class App : Application
                 };
                 return created;
             }
-            window = Create(true);
+            window = Create(spec.OpenHome);
             desktop.MainWindow = window;
             timer.Tick += (_,_) =>
             {
@@ -79,6 +79,9 @@ public sealed partial class App : Application
                         if (window == null || cmd.Value == null || session.FindTool(cmd.Value) == null ||
                             cmd.Tool?.Target is { } file && (cmd.Value != "writer" || !session.SelectManuscript(file))) result = "blocked";
                         else window.RequestEditor(cmd.Value);
+                        break;
+                    case "Game":
+                        result = session.EnterGame(cmd.Value).Note;
                         break;
                     case "PlayStory":
                         result = session.Play("story", storyOverride:cmd.Value).Message;

@@ -13,9 +13,11 @@ Root와 Story가 편집 대상이다. Binding은 선택된 v2 바인딩 JSON, �
 | 방향 | 명령 | 처리 |
 |---|---|---|
 | 양쪽 | Hello, GetState | 발급한 세션 확인, 재접속, 준비와 게임 상태 구분 |
-| Launcher → Workbench | Activate, Settings, Key, CloseGame, CloseToolbar, Close, Active, Editor, PlayStory | 창 복귀, 설정, 키, 게임·도구 모음·세션 종료, 활성화 상태, 편집기 열기와 이야기 실행 |
+| Launcher → Workbench | Activate, Settings, Key, CloseGame, CloseToolbar, Close, Active, Editor, Game, PlayStory | 창 복귀, 설정, 키, 게임·도구 모음·세션 종료, 활성화 상태, 편집기 열기와 이야기 실행 |
 | Workbench → Launcher | Show, Tools, Install, Follow, Used, Dialogue | 관리창, 설치, 설정·사용 기록, 게임 구성 회신. 설치 뒤 Status.Resolved로 실행 정보 반환 |
 
 작업 공간 표시 → 게임 Starting/Running일 때만 최소화 → 닫기 시 저장·writer·모달 검사 → 잔존 자식이 있으면 창만 닫고 소유권 유지 → 같은 작품 복귀 또는 마지막 자식 종료. 전환 취소와 외부 게임은 현 작업을 보존한다. 작업 공간이 사라졌을 때 다른 프로세스를 PID만으로 인수하지 않는다.
 
 저장과 편집기 역방향 export는 제어 파이프와 별도다. [기존 계약](WB01-PROTOCOLS.ko.md)을 유지한다. 설치 취소나 늦은 회신으로 대상이 바뀌지 않게 실행 직전에 재확인한다. 버전 불일치와 만료는 실행 거절, 손상된 실행 파일은 재검증 요청, 저장 결과 불명은 수동 확인이 원칙이다.
+
+0.1.1부터 OpenHome 기본값은 true다. 프로젝트 도구에서 편집기만 요청하면 false로 열고 Editor를 전송한다. Game은 게임 창 복귀 또는 홈 실행을 요청한다.

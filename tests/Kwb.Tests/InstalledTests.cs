@@ -40,7 +40,8 @@ public sealed class InstalledTests : IDisposable
     [InstalledFact]
     public async Task RealTitle()
     {
-        var session = new WorkbenchSession(Sample());
+        var starter = new PreviewStarter();
+        var session = new WorkbenchSession(WithEditors(),starter);
         session.ObservePlayer(true);
         try
         {
@@ -56,6 +57,7 @@ public sealed class InstalledTests : IDisposable
             Assert.True(session.PreviewLine(Root,"summer_frequency",line).Ok);
             for (int i=0;i<100 && session.CurrentReading()?.Line == null;i++) await Task.Delay(150);
             Assert.Equal(line,session.CurrentReading(true)?.Line);
+            await StagePreview(session,starter.Editor,line);
         }
         finally
         {
@@ -67,6 +69,49 @@ public sealed class InstalledTests : IDisposable
             }
             session.ObservePlayer(false);
         }
+    }
+    private sealed class PreviewStarter : IProcessStarter
+    {
+        internal readonly FakeStarter Editor = new();
+        public StartResult Start(string file,string dir,IReadOnlyList<string> args) => throw new NotSupportedException();
+        public string? Open(string url) => throw new NotSupportedException();
+        public StartResult StartStudioPlayer(string file,string dir,IReadOnlyList<string> args,string? ticket)
+            => new SystemProcessStarter().StartStudioPlayer(file,dir,args,ticket);
+        public StartResult StartEditor(string file,string dir,IReadOnlyList<string> args,string id)
+            => Editor.StartEditor(file,dir,args,id);
+    }
+
+    private static async Task StagePreview(WorkbenchSession session,FakeStarter starter,string line)
+    {
+        var current = session.CurrentReading(true)!;
+        Assert.Contains("바뀌었습니다",await session.LocateStage(current with { Revision = current.Revision + 1 }));
+        Assert.Contains("연출 열기 요청",await session.LocateStage(current));
+        string target = session.FindTool("stager")!.Target!;
+        var wire = new Ked.Workspace.WorkspaceWire(starter.EditorSession!, "stager",target);
+        using var stop = new CancellationTokenSource();
+        var calls = new List<(string,string?)>();
+        var server = wire.Serve(["hello","locate","follow"],call =>
+        {
+            calls.Add((call.Command,call.Value));
+            return Task.FromResult("completed");
+        },stop.Token);
+        try
+        {
+            session.Suspended = true;
+            Assert.Null(await session.FollowPlayerLine());
+            Assert.Empty(calls);
+            session.Suspended = false;
+            Assert.Null(await session.FollowPlayerLine());
+            Assert.Null(await session.FollowPlayerLine());
+            Assert.Equal(("follow",line),Assert.Single(calls));
+            Assert.Contains("연출 이동 확인",await session.LocateStage(session.CurrentReading(true)!));
+            Assert.Equal(("locate",line),calls.Last());
+            var port = new Ked.Workspace.WorkspaceWire(starter.EditorSession!+"-play","stagePreview",target);
+            Assert.Equal("failed",(await port.Send(port.Create("preview","missing",1)))?.Result);
+            Assert.Equal("sent",(await port.Send(port.Create("preview",line,2)))?.Result);
+            Assert.Equal("rejected",(await port.Send(port.Create("preview",line,2)))?.Result);
+        }
+        finally { session.StopWorkspaceSave(); stop.Cancel(); await server; }
     }
     private Start WithEditors()
     {
