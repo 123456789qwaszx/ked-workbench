@@ -68,4 +68,42 @@ public sealed class InstalledTests : IDisposable
             session.ObservePlayer(false);
         }
     }
+    private Start WithEditors()
+    {
+        var spec = Sample();
+        var tools = Path.GetFullPath(Path.Combine(template,"../../../tools"));
+        string folder = Path.Combine(Root,"stories",spec.Story!);
+        Binary FileAt(string relative) => Binary.Capture(Path.GetFullPath(Path.Combine(tools,relative)));
+        return spec with { Tools = [
+            new("writer","ked-story-director","스토리","0.14.1",Path.Combine(folder,spec.Story+".vnproject.json"),
+                FileAt("ked-story-director/0.14.1/StoryDirector.exe"),null),
+            new("assets","ked-story-assets","리소스","0.7.0",Root,FileAt("ked-story-assets/0.7.0/KedStoryAssets.exe"),null),
+            new("stager","ked-story-tools","연출","0.4.1",folder,FileAt("ked-story-tools/0.4.1/St.App.exe"),null,
+                FileAt("ked-story-tools/0.4.1/st.exe"))
+        ] };
+    }
+
+    [InstalledFact]
+    public async Task RealEditors()
+    {
+        var session = new WorkbenchSession(WithEditors());
+        foreach (var tool in session.Spec.Tools)
+        {
+            var result = session.OpenTool(tool.Role, session.Workbench());
+            Assert.True(result.Ok,result.Reason);
+            var process = session.OwnedEditor(tool.Role)!;
+            try
+            {
+                var reply = await session.ContactEditor(tool.Role,"hello");
+                Assert.True(reply == "completed" || tool.Role == "stager" && reply == "preparing",tool.Role+" "+reply);
+            }
+            finally
+            {
+                process.RequestClose();
+                for (int i=0;i<80 && !process.HasExited;i++) await Task.Delay(100);
+                Assert.True(process.HasExited,tool.Role);
+            }
+        }
+        session.StopWorkspaceSave();
+    }
 }

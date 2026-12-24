@@ -79,7 +79,7 @@ public sealed record Start(int Version, string Id, long Expires, string Root, st
 public sealed record Command(string Session, string Action, string? Value = null, Tool? Tool = null,
     string? Request = null, long Deadline = 0, int Version = 1);
 public sealed record Status(string Session, string Root, bool Visible, string Game, bool Saving,
-    bool Editors, bool Modal, string Result = "ok", int[]? Keys = null, int Pid = 0);
+    bool Editors, bool Modal, string Result = "ok", int[]? Keys = null, int Pid = 0, Tool? Resolved = null);
 
 public static class Wire
 {
