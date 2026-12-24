@@ -6,6 +6,7 @@ namespace Kwb.App;
 
 internal sealed partial class CompanionWindow
 {
+    internal void RequestEditor(string role) => OpenEditor(role);
     internal int[] Keys => _keys;
     internal bool Busy => _checkingEditor || _arranging || _editingKeys || OwnedWindows.Any(w => w.IsVisible);
     internal bool Forward(int code)

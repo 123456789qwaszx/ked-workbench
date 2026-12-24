@@ -5,6 +5,16 @@ namespace Kwb.Core;
 public sealed partial class WorkbenchSession
 {
     public Tool? FindTool(string role) => Spec.Tools.SingleOrDefault(t => t.Role == role);
+    public bool SelectManuscript(string file)
+    {
+        var tool = FindTool("writer");
+        if (tool == null || Saving || OwnedEditor("writer") != null ||
+            Project().Project?.Stories.SingleOrDefault(s => s.Name == Spec.Story)?.Manuscripts.Contains(file) != true)
+            return false;
+        Spec.Tools[Array.IndexOf(Spec.Tools,tool)] = tool with { Target = file, Problem = null };
+        return true;
+    }
+
     public async Task<bool> Prepare(string role)
     {
         var current = FindTool(role);

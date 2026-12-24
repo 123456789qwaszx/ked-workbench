@@ -48,14 +48,14 @@ public sealed partial class WorkbenchSession
     }
 
     public PlayResult Play(string intent, string? line = null,long? atUs = null,StandTarget? stand = null,
-        string? fromHome = null, DateTime? expected = null)
+        string? fromHome = null, DateTime? expected = null, string? storyOverride = null)
     {
         static PlayResult Fail(string message) => new(PlayOutcome.Failed,message);
         try
         {
             if (Spec.Problem != null || Spec.Player == null) return Fail(Spec.Problem ?? "런처에서 Player를 확인하세요.");
             if (intent != "studioHome" && !Spec.Features.Contains(intent)) return Fail("이 Player에서는 지원하지 않는 동작입니다.");
-            if (Project().Project is not { } project || Spec.Story is not { } story ||
+            if (Project().Project is not { } project || (intent == "story" ? storyOverride ?? Spec.Story : Spec.Story) is not { } story ||
                 !project.Stories.Any(s => s.Name == story && s.HasGame)) return Fail("게임 구성에서 재생할 이야기를 선택하세요.");
             CheckSelection();
             var binding = Spec.Binding == null ? null : TemplateBinding.Read(System.Text.Encoding.UTF8.GetBytes(Spec.Binding));
@@ -92,7 +92,7 @@ public sealed partial class WorkbenchSession
                 "stand" when stand != null => _player.ShowStand(folder,stand,exe,expected,request),
                 _ => Fail("실행할 동작을 확인하세요.")
             };
-            if (result.Ok) _ = Request("Used",intent);
+            if (result.Ok) _ = Request("Used",intent == "story" ? "story:"+story : intent);
             return result;
         }
         catch (Exception e) when (ContentError(e)) { return Fail(e.Message); }

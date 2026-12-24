@@ -71,6 +71,18 @@ public sealed partial class App : Application
                     case "Key":
                         if (!int.TryParse(cmd.Value,out int key) || window?.Forward(key) != true) result = "ignored";
                         break;
+                    case "CloseToolbar":
+                        if (window?.Busy == true || session.Saving || session.OwnedEditor("writer") != null) result = "blocked";
+                        else window?.Close();
+                        break;
+                    case "Editor":
+                        if (window == null || cmd.Value == null || session.FindTool(cmd.Value) == null ||
+                            cmd.Tool?.Target is { } file && (cmd.Value != "writer" || !session.SelectManuscript(file))) result = "blocked";
+                        else window.RequestEditor(cmd.Value);
+                        break;
+                    case "PlayStory":
+                        result = session.Play("story", storyOverride:cmd.Value).Message;
+                        break;
                     case "CloseGame":
                         if (Blocked() || session.OwnedGame(spec.Root)?.RequestClose() != true) result = "blocked";
                         break;

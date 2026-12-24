@@ -141,8 +141,6 @@ internal sealed partial class CompanionWindow : Window
         {
             _timer.Stop();
             if (!_session.WorkspaceInUse(_session.Spec.Root)) _session.ObservePlayer(false);
-
-
         };
     }
 

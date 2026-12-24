@@ -48,10 +48,11 @@ public sealed partial class WorkbenchSession
     private async Task<string> SaveDialogue(EditorWindow editor, StorySync sync, WorkspaceCall call)
     {
         if (Spec.Story != editor.Story || Spec.Root != editor.Folder) return "rejected";
-        CheckSelection();
+        try { CheckSelection(); }
+        catch (Exception e) when (ContentError(e)) { SaveStatus?.Invoke(e.Message); return "conflict"; }
         if (FindTool(ToolsFile.StagerRole) is not { Program: { } program, Composer: { } composer }) return "tools";
-        program.Verify();
-        composer.Verify();
+        try { program.Verify(); composer.Verify(); }
+        catch (Exception e) when (ContentError(e)) { SaveStatus?.Invoke(e.Message); return "tools"; }
         string exe = program.Path, cli = composer.Path;
         ContentUnit.RejectLink(cli);
         if (!File.Exists(cli)) return "tools";

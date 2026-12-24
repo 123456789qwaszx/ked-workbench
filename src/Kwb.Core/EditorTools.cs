@@ -175,7 +175,7 @@ public sealed partial class WorkbenchSession
         {
             // 원본 확인은 새 위치마다 한 번만 수행하고, 확인 중 재생이 진행되면 다음 위치를 기다린다.
             bool valid = await Task.Run(() => SourceMatches(project, request, report));
-            if (!_observe || !FollowPlayer || Saving || _player.Channel != channel ||
+            if (!_observe || Suspended || !FollowPlayer || Saving || _player.Channel != channel ||
                 channel.Read() is not { Connected: true } now || now.Request.Id != request.Id ||
                 now.Report?.Revision != report.Revision || now.Report.Line != line ||
                 !_player.Alive(channel.Folder) || !PlayerLink.IsRunning(channel.Folder)) return null;
