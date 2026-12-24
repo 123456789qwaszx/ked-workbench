@@ -65,7 +65,7 @@ internal sealed partial class CompanionWindow : Window
             }
 
         };
-        Closed += (_, _) => { session.ConfirmBackup = null; session.SaveStatus -= ShowSave; session.StopWorkspaceSave(); };
+        Closed += (_, _) => { session.ConfirmBackup = null; session.SaveStatus -= ShowSave; session.Suspended = true; };
         Title = "KED Studio";
         Background = Look.Nav;
         CanResize = false;
@@ -124,6 +124,7 @@ internal sealed partial class CompanionWindow : Window
         Content = new DockPanel { Children = { _grip, body } };
         Opened += (_, _) =>
         {
+            _session.Suspended = false;
             _session.ObservePlayer(true);
             if (play) { Play(); _restoreFolder = _folder; } else Refresh();
             PositionBar(true);
@@ -139,7 +140,7 @@ internal sealed partial class CompanionWindow : Window
         Closed += (_, _) =>
         {
             _timer.Stop();
-            _session.ObservePlayer(false);
+            if (!_session.WorkspaceInUse(_session.Spec.Root)) _session.ObservePlayer(false);
 
 
         };

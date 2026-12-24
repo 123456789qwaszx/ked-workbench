@@ -23,18 +23,42 @@ internal sealed class CastingBatch : IDisposable
         return File.Exists(path) ? CastingFile.Hash(File.ReadAllBytes(path)) : null;
     }
 
+    internal static void RequireRecovered(string project)
+    {
+        foreach (var folder in Directory.EnumerateDirectories(project, ".ked-cast-*"))
+        {
+            ContentUnit.RejectLink(folder);
+            if (File.Exists(Path.Combine(folder,"pending.json")))
+                throw new InvalidDataException($"이전 저장 결과를 확인하세요. 복구 자료 · {folder}");
+        }
+    }
+
     internal void Commit()
     {
+        // 원본 교체 전 같은 볼륨에 복구용 파일 이름과 기준 지문을 먼저 확정한다.
+        var backups = _writes.Select(_ => Guid.NewGuid().ToString("N")).ToArray();
+        string journal = Path.Combine(Root,"pending.json");
+        using (var output = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            System.Text.Json.JsonSerializer.Serialize(output, _writes.Select((w,i) => new
+            {
+                w.Target, w.OldHash, Backup = backups[i],
+                NewHash = w.Source != null && File.Exists(w.Source) ? Fingerprint(w.Source) : null
+            }));
+            output.Flush(true);
+        }
+        int index = 0;
         Stack<Action> undo = new();
         try
         {
             foreach (var (source, target, oldHash) in _writes)
             {
+                var backup = Path.Combine(Root, backups[index++]);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if (oldHash != null)
                 {
                     if (Fingerprint(target) != oldHash) throw new IOException($"작업 중 파일이 바뀌었습니다. {target}");
-                    string backup = Path.Combine(Root, Guid.NewGuid().ToString("N"));
+
                     if (source == null) File.Move(target, backup);
                     else File.Replace(source, target, backup);
                     undo.Push(() => File.Move(backup, target, overwrite: true));
@@ -51,6 +75,7 @@ internal sealed class CastingBatch : IDisposable
                     undo.Push(() => File.Move(target, source));
                 }
             }
+            File.Move(journal, Path.Combine(Root,"committed.json"));
         }
         catch
         {

@@ -38,4 +38,28 @@ public sealed class HostTests : IDisposable
         stop.Cancel();
         await Task.WhenAll(export,save);
     }
+    [Fact]
+    public void PendingJournalPreservesRecoveryFiles()
+    {
+        var spec = Spec();
+        string draft = Directory.CreateDirectory(Path.Combine(root,".ked-cast-"+Start.NewId())).FullName;
+        string pending = Path.Combine(draft,"pending.json");
+        File.WriteAllText(pending,"[]");
+        Assert.Throws<InvalidDataException>(() => WorkbenchSession.Claim(spec));
+        Assert.True(File.Exists(pending));
+        File.Move(pending,Path.Combine(draft,"committed.json"));
+        using var next = WorkbenchSession.Claim(spec);
+    }
+
+    [Fact]
+    public void ManifestCannotBeReplaced()
+    {
+        var spec = Spec();
+        var path = Path.Combine(root,"session.json");
+        File.WriteAllBytes(path,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(spec,Wire.Json));
+        var hash = Binary.Capture(path).Hash;
+        Assert.Equal(spec.Id, Start.Read(path,hash).Id);
+        File.AppendAllText(path," ");
+        Assert.Throws<InvalidDataException>(() => Start.Read(path,hash));
+    }
 }

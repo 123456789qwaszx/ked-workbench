@@ -85,7 +85,7 @@ public sealed partial class WorkbenchSession
             {
                 try
                 {
-                    if (stop.IsCancellationRequested || !_observe || Saving ||
+                    if (stop.IsCancellationRequested || !_observe || Suspended || Saving ||
                         call.Value is not { Length: > 0 } line || editor.Story == null ||
                         call.Revision <= last || Environment.TickCount64 >= call.Deadline ||
                         OwnedEditor(ToolsFile.StagerRole) != editor.Process)
@@ -154,7 +154,7 @@ public sealed partial class WorkbenchSession
     // 위치 수신만으로 창을 열거나 활성화하거나 저장하지 않는다.
     public async Task<string?> FollowPlayerLine()
     {
-        if (_following || !FollowPlayer || !_observe || Saving ||
+        if (_following || !FollowPlayer || !_observe || Suspended || Saving ||
             _player.Channel is not { } channel || channel.Folder != Spec.Root ||
             channel.Read() is not { Connected: true, Report: { Line: { } line, Revision: > 0 } report, Request: { Story: { } story } request } ||
             report.Mode is "idle" or "home" or "stand" or "error" || Spec.Story != story)

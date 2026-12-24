@@ -106,4 +106,31 @@ public sealed class InstalledTests : IDisposable
         }
         session.StopWorkspaceSave();
     }
+    [InstalledFact]
+    public async Task SaveWithRealComposer()
+    {
+        var spec = WithEditors();
+        var starter = new FakeStarter();
+        var session = new WorkbenchSession(spec,starter);
+        string? note = null;
+        session.SaveStatus = message => note = message;
+        var open = session.OpenTool("writer",session.Workbench());
+        Assert.True(open.Ok,open.Reason);
+        string path = spec.Tools[0].Target!;
+        var wire = new Ked.Workspace.WorkspaceWire(starter.EditorSession!, "writer",path);
+        using var stop = new CancellationTokenSource();
+        var server = wire.Serve(["export"], call =>
+            Task.FromResult(File.Exists(Path.Combine(Root,".ked-cast-"+call.Value,"copy",Path.GetRelativePath(Root,path)))
+                ? "completed" : "rejected"),stop.Token);
+        try
+        {
+            var port = new Ked.Workspace.WorkspaceWire(starter.EditorSession!+"-save","save",path);
+            var line = DistributionStory.DialogueExample(Root,spec.Story!);
+            var answer = await port.Send(port.Create("save",line,1,50000));
+            Assert.True(answer?.Result is "saved" or "review",answer?.Result+" "+note);
+            Assert.Equal("rejected",(await port.Send(port.Create("save",line,1,50000)))?.Result);
+            StorySync.CheckCurrent(Root,spec.Story!);
+        }
+        finally { session.StopWorkspaceSave(); stop.Cancel(); await server; }
+    }
 }

@@ -14,6 +14,7 @@ public sealed record WorkbenchView(string Folder)
 
 public sealed partial class WorkbenchSession
 {
+    public bool Suspended { get; set; }
     public bool LauncherActive { get; set; }
     private bool _follow = spec.Follow;
     public bool FollowPlayer

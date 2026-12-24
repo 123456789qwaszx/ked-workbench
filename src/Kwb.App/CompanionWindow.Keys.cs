@@ -103,7 +103,7 @@ internal sealed partial class CompanionWindow
         };
         if (code == 0 || Array.IndexOf(_keys, code) is not (>= 0 and var index)) return false;
         var button = _targets[index].Button;
-        if (!button.IsEffectivelyEnabled || !IsEnabled || !IsVisible) return false;
+        if (!button.IsVisible || !button.IsEffectivelyEnabled || !IsEnabled || !IsVisible) return false;
         if (!_down.Add(key)) return true;
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         return true;

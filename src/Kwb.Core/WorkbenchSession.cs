@@ -11,6 +11,7 @@ public sealed partial class WorkbenchSession(Start spec, IProcessStarter? starte
     public static FileStream Claim(Start start)
     {
         start.Validate();
+        CastingBatch.RequireRecovered(start.Root);
         return new FileStream(Path.Combine(start.Root, ".ked-workbench.lock"), FileMode.CreateNew,
             FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
     }
