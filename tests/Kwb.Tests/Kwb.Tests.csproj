@@ -7,4 +7,7 @@
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/Kwb.Protocol/Kwb.Protocol.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kwb.App\Kwb.App.csproj" />
+  </ItemGroup>
 </Project>
