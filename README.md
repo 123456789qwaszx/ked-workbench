@@ -11,9 +11,9 @@ dotnet test KedWorkbench.sln -c Release
 ./Publish-Workbench.ps1
 ```
 
-`artifacts/KedWorkbench-win-x64.zip`을 WB08 연동판 KedLauncher.exe가 있는 폴더에 풉니다. `workbench/KedWorkbench.exe`가 생깁니다. 실행 중에는 교체하지 마세요. Launcher가 전달한 [실행 세션](docs/WB02-SESSION.ko.md)이 필요합니다. exe만 직접 실행하면 종료합니다.
+`artifacts/KedWorkbench-win-x64.zip`을 WB10 이상 연동판 KedLauncher.exe가 있는 폴더에 풉니다. `workbench/KedWorkbench.exe`와 `workbench/workbench.json`이 생깁니다. 실행 중에는 교체하지 마세요. Launcher가 전달한 [실행 세션](docs/WB02-SESSION.ko.md)이 필요합니다. exe만 직접 실행하면 종료합니다.
 
-작업을 저장한 뒤 편집기, 게임, Workbench와 Launcher를 모두 닫고 workbench 폴더를 설치 경로 밖으로 옮기면 기존 내장 작업 공간으로 돌아갑니다. 설정 경로는 Launcher 설치 위치에 따라 정해집니다.
+업데이트할 때는 편집기, 게임, Workbench와 Launcher를 모두 닫고 두 파일을 함께 교체하세요. WB11 이후 Launcher에는 내장 작업 공간이 없습니다. 설정 경로는 Launcher 설치 위치에 따라 정해집니다.
 
 ## 구성
 
