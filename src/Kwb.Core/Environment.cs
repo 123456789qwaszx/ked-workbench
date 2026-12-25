@@ -24,7 +24,6 @@ public sealed partial class WorkbenchSession
     }
     partial void ResetFollow();
     public Action<string>? SaveStatus { get; set; }
-    public Func<string,Task<bool>>? ConfirmBackup { get; set; }
     public bool Saving { get; private set; }
     public WorkbenchView Workbench() => new(Spec.Root);
 }

@@ -3,34 +3,23 @@ using System.Text.Json;
 namespace Kwb.Core;
 
 public sealed record StageCheck(string[] Conflicts, string? Comparison, string[] Reviews);
-public sealed record SyncResult(bool Saved, string Message, string? Confirmation = null);
+public sealed record SyncResult(bool Saved, string Message);
 
-// 한 번 연 원고의 기준과, 사용자가 실제로 본 충돌만 기억한다. 파일 쓰기는 검사를 마친 사본에서 가져온다.
+// 편집기를 열었을 때의 원본과 저장 직전의 원본을 대조하고 검증된 사본만 반영한다.
 public sealed class StorySync
 {
     private readonly string _root;
-    private readonly string _story;
-    private string Manuscript => $"stories/{_story}";
-    private string Game => $"game/story/{_story}";
+    private const string Manuscript = "story";
+    private const string Game = "game/script";
+    private const string Delivery = "story/exported/.delivered.json";
     private string Receipt => $"{Manuscript}/.ked-sync.json";
     private string Ledger => $"{Manuscript}/staging/.composed.json";
-    private string _version;
-    private string _writerVersion;
-    private string? _lastLedger;
-    private string _opened;
-    private (string Code, string Snapshot, string Id, string Text, string[] Names)? _offer;
+    private SortedDictionary<string,string> _opened;
 
-    public StorySync(string root, string story)
+    public StorySync(string root)
     {
-        ContentUnit.CheckPath(story);
-        if (story.Contains('/')) throw new InvalidDataException("이야기를 다시 선택하세요.");
         _root = root;
-        _story = story;
-        var snapshot = Snapshot(root);
-        _version = Digest(snapshot, sourceOnly: true);
-        _writerVersion = WriterVersion(snapshot);
-        _lastLedger = snapshot.GetValueOrDefault(Ledger);
-        _opened = Digest(snapshot);
+        _opened = Snapshot(root);
     }
 
     private static string PathOf(string root, string file)
@@ -46,7 +35,7 @@ public sealed class StorySync
     {
         var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
         var paths = DistributionStory.Walk(root, Manuscript).Concat(DistributionStory.Walk(root, Game))
-            .Concat([KedProject.FileName, "game/motions.json", "game/emojis.json", Ledger, Receipt,
+            .Concat([KedProject.FileName, "game/motions.json", "game/emojis.json", "game/cycle/schedule.json", Ledger, Receipt,
                 $"{Manuscript}/exported/.delivered.json"]);
         foreach (string path in paths)
         {
@@ -57,163 +46,133 @@ public sealed class StorySync
         return result;
     }
 
-    private string Digest(SortedDictionary<string, string> files, bool sourceOnly = false)
-        => CastingFile.Hash(JsonSerializer.SerializeToUtf8Bytes(files.Where(f => f.Key != Receipt &&
-            !(sourceOnly && f.Key.StartsWith(Game + "/", StringComparison.Ordinal) && f.Key.EndsWith(".yarn")))));
+    // Launcher와 같은 지문 범위. 일정은 사본과 반영 직전에 따로 대조한다.
+    private string Digest(SortedDictionary<string,string> files) =>
+        CastingFile.Hash(JsonSerializer.SerializeToUtf8Bytes(files.Where(f => f.Key != Receipt && f.Key != "game/cycle/schedule.json")));
 
-    public bool Changed => _opened != Digest(Snapshot(_root));
+    public bool Changed => !_opened.SequenceEqual(Snapshot(_root));
 
-    // 연출 창에서 합성한 뒤에도 열린 Director의 원고가 유효한지 판별한다.
-    // 원고, 내보낸 대사, 분기, 연출 보관소와 파일 목록은 처음 연 그대로여야 한다.
-    private string WriterVersion(SortedDictionary<string, string> files)
+    private sealed record Delivered(string Format,string Folder,string Name,string Sha256);
+    private sealed record Outputs(Delivered[] Files);
+    private sealed record Composition(Dictionary<string,string> Files);
+
+    private static T Read<T>(string path) where T : class =>
+        JsonSerializer.Deserialize<T>(File.ReadAllBytes(path), Ked.Workbench.Wire.Json) ?? throw new InvalidDataException(path);
+
+    private static bool Staged(string path) => path.StartsWith("story/staging/",StringComparison.Ordinal) &&
+        path.EndsWith(".yarn",StringComparison.OrdinalIgnoreCase) && !path.EndsWith(".retired.yarn",StringComparison.OrdinalIgnoreCase);
+
+    private static bool Output(string path) => path.StartsWith(Game + "/",StringComparison.Ordinal) &&
+        (path == Game + "/index.json" || path.EndsWith(KedProject.ProgressionSuffix) || path.EndsWith(".yarn"));
+
+    private void CheckOutputs(string root, SortedDictionary<string,string> files, bool required)
     {
-        string stage = Manuscript + "/staging/";
-        bool Output(string path) => path.EndsWith(".yarn", StringComparison.Ordinal) &&
-            !path.EndsWith(".retired.yarn", StringComparison.Ordinal) &&
-            path.StartsWith(Game + "/", StringComparison.Ordinal);
-        // 첫 연출은 기존 게임 대본과 같은 이름의 staging 파일을 만든다.
-        // 짝이 없는 파일, 보관소, 설정은 여전히 변경으로 취급한다.
-        bool Paired(string path) => path.StartsWith(stage, StringComparison.Ordinal) &&
-            Output(Game + "/" + path[stage.Length..]) && files.ContainsKey(Game + "/" + path[stage.Length..]);
-        return CastingFile.Hash(JsonSerializer.SerializeToUtf8Bytes(files
-            .Where(p => p.Key != Receipt && p.Key != Ledger && !Paired(p.Key))
-            .Select(p => new { p.Key, Hash = Output(p.Key) ? null : p.Value })));
-    }
-
-    // 원본과 일치하는 임시 사본에서 이름만 변경한 직후에 호출한다.
-    internal static void RenameCopy(string root, string story)
-    {
-        string stamp = PathOf(root, $"stories/{story}/.ked-sync.json");
-        if (File.Exists(stamp))
-            File.WriteAllBytes(stamp, JsonSerializer.SerializeToUtf8Bytes(new StorySync(root, story)._opened));
-    }
-
-    internal static void CheckCurrent(string root, string story)
-    {
-        ContentUnit.CheckPath(story);
-        if (story.Contains('/')) throw new InvalidDataException("이야기를 다시 선택하세요.");
-        string stamp = PathOf(root, $"stories/{story}/.ked-sync.json");
-        string ledger = PathOf(root, $"stories/{story}/staging/.composed.json");
-        if (File.Exists(stamp))
+        if (!required && !files.ContainsKey(Delivery) && !files.ContainsKey(Ledger))
         {
-            if (JsonSerializer.Deserialize<string>(File.ReadAllBytes(stamp)) != new StorySync(root, story)._opened)
-                throw new InvalidDataException("원고 또는 게임이 마지막 합성 뒤 바뀌었습니다. 다시 확인하고 저장·합성하세요.");
+            // 패키지 재료에는 출력 기록이 없다. 재생본과 대사 층을 대조하되 쓰기 권한은 부여하지 않는다.
+            foreach (var (path,hash) in files.Where(p => p.Key.StartsWith("story/exported/",StringComparison.Ordinal)))
+            {
+                var name = Path.GetFileName(path);
+                if (name.EndsWith(KedProject.ProgressionSuffix) || name.EndsWith(".yarn") &&
+                    !files.ContainsKey("story/staging/" + name))
+                    if (files.GetValueOrDefault(Game + "/" + name) != hash)
+                        throw new InvalidDataException($"원고 출력과 재생본이 다릅니다 · {name}");
+            }
+            return;
         }
-        else if (File.Exists(ledger)) CheckLedger(root, story, ledger);
-    }
-
-    private static void CheckLedger(string root, string story, string ledger)
-    {
-        using var data = JsonDocument.Parse(File.ReadAllBytes(ledger));
-        if (data.RootElement.ValueKind != JsonValueKind.Object || !data.RootElement.TryGetProperty("files", out var files)
-            || files.ValueKind != JsonValueKind.Object) throw new InvalidDataException("합성 기록을 확인하세요.");
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in files.EnumerateObject())
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Claim(string name,string hash)
         {
-            ContentUnit.CheckPath(entry.Name);
-            if (entry.Name.Contains('/') || entry.Value.ValueKind != JsonValueKind.String || !names.Add(entry.Name)
-                || !string.Equals(entry.Value.GetString(), CastingBatch.Fingerprint(
-                    ContentUnit.Resolve(root, $"game/story/{story}/{entry.Name}")), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("게임 Yarn과 합성 기록이 다릅니다. 비교 후 다시 합성하세요.");
+            ContentUnit.CheckPath(name);
+            if (name.Contains('/') || !names.Add(name) || !files.TryGetValue(Game + "/" + name,out var actual) || actual != hash)
+                throw new InvalidDataException($"출력 지문 또는 소유권 충돌 · {name}");
         }
-        if (!names.SetEquals(DistributionStory.Walk(root, $"game/story/{story}")
-            .Where(p => p.EndsWith(".yarn")).Select(p => Path.GetFileName(p))))
-            throw new InvalidDataException("게임 Yarn 목록이 합성 기록과 다릅니다.");
+        bool composed = files.ContainsKey(Ledger);
+        if (required && composed != files.Keys.Any(Staged)) throw new InvalidDataException("연출 삭제와 합성 기록을 확인하세요.");
+        foreach (var entry in Read<Outputs>(PathOf(root,Delivery)).Files)
+        {
+            if (entry == null || entry.Folder != "../../game/script" || !(entry.Format switch
+            {
+                "ScriptIndex" => entry.Name == "index.json",
+                "Progression" => entry.Name.EndsWith(KedProject.ProgressionSuffix,StringComparison.Ordinal),
+                "DialogueYarn" => !composed && entry.Name.EndsWith(".yarn",StringComparison.Ordinal),
+                _ => false
+            })) throw new InvalidDataException("원고 출력 기록을 확인하세요.");
+            Claim(entry.Name,entry.Sha256);
+            if (entry.Format == "Progression" && files.GetValueOrDefault("story/exported/" + entry.Name) != entry.Sha256)
+                throw new InvalidDataException(entry.Name);
+        }
+        if (composed)
+            foreach (var (name,hash) in Read<Composition>(PathOf(root,Ledger)).Files)
+            {
+                if (!name.EndsWith(".yarn",StringComparison.Ordinal)) throw new InvalidDataException(name);
+                Claim(name,hash);
+            }
+        if (!names.SetEquals(files.Keys.Where(Output).Select(p => Path.GetFileName(p)!)))
+            throw new InvalidDataException("출력 기록과 재생 파일 목록이 다릅니다.");
+        foreach (var name in names.Where(n => n.EndsWith(".yarn")))
+            if (!files.TryGetValue("story/exported/yarn/" + name,out var dialogue) ||
+                required && !files.ContainsKey("story/staging/" + name) && dialogue != files[Game + "/" + name])
+                throw new InvalidDataException($"대사 출력이 다릅니다 · {name}");
     }
 
-    public SyncResult Save(string id, string text, string? confirmation, Action<string> export,
-        Func<string, StageCheck> compose)
+    internal static void CheckCurrent(string root)
+    {
+        var sync = new StorySync(root);
+        var files = sync._opened;
+        if (files.ContainsKey(sync.Receipt) && Read<string>(PathOf(root,sync.Receipt)) != sync.Digest(files))
+            throw new InvalidDataException("마지막 저장 이후 변경되었습니다. 다시 저장·합성하세요.");
+        sync.CheckOutputs(root,files,files.ContainsKey(Delivery) || files.ContainsKey(sync.Ledger));
+    }
+
+    private static bool Writable(string path) => Output(path) || path is Delivery or "story/project.vnproject.json" or "story/staging/.composed.json" ||
+        path.Split('/') is ["story","chapters",var chapter] && chapter.EndsWith(".vnstory.json") ||
+        path.Split('/') is ["story","exported" or "release-baselines",var graph] && graph.EndsWith(KedProject.ProgressionSuffix) ||
+        path.Split('/') is ["story","exported","yarn",var yarn] && yarn.EndsWith(".yarn");
+
+    public SyncResult Save(string id, Action<string> export, Func<string,StageCheck> compose, Action? verify = null)
     {
         CastingBatch.RequireRecovered(_root);
         var before = Snapshot(_root);
-        if (Digest(before, sourceOnly: true) != _version)
-        {
-            // 명시적 저장에서만 최신 연출을 사본에 들인다. 게임 실행·배포는 새 합성까지 계속 보류한다.
-            if (!before.TryGetValue(Ledger, out var ledger) || ledger == _lastLedger || WriterVersion(before) != _writerVersion)
-                throw new InvalidDataException("외부에서 원고 또는 연출이 바뀌었습니다. 입력을 보관하고 원본을 다시 여세요.");
-            CheckLedger(_root, _story, PathOf(_root, Ledger));
-            foreach (string file in before.Keys.Where(k => k.StartsWith(Game + "/", StringComparison.Ordinal) && k.EndsWith(".yarn")))
-                if (!before.ContainsKey($"{Manuscript}/staging/{file[(Game.Length + 1)..]}"))
-                    throw new InvalidDataException("연출 파일이 없습니다. 원본과 합성 기록을 확인하세요.");
-        }
+        if (!_opened.Where(p => !Staged(p.Key)).SequenceEqual(before.Where(p => !Staged(p.Key))))
+            throw new InvalidDataException("외부 변경이 있습니다. 원본을 다시 확인하세요.");
+        CheckOutputs(_root,before,false);
         using var batch = new CastingBatch(_root);
-        string copy = Path.Combine(batch.Root, "copy");
-        foreach (var file in before.Keys)
+        string copy = Path.Combine(batch.Root,"copy");
+        foreach (var name in before.Keys)
         {
-            var to = PathOf(copy, file);
+            string to = PathOf(copy,name);
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            File.Copy(PathOf(_root, file), to);
+            File.Copy(PathOf(_root,name),to);
         }
-        if (!before.SequenceEqual(Snapshot(copy))) throw new IOException("사본을 만드는 동안 원본이 바뀌었습니다.");
+        if (!before.SequenceEqual(Snapshot(copy))) throw new IOException("사본을 만드는 동안 파일이 바뀌었습니다.");
+        if (!before.ContainsKey(Delivery) && before.Keys.Any(Output))
+            throw new InvalidDataException("기존 재생본의 출력 기록이 없습니다. 런처에서 복구하세요.");
         export(copy);
-        string? backup = null;
-        var offer = _offer;
-        _offer = null;
-        if (confirmation != null)
-        {
-            if (offer is not { } seen || confirmation != seen.Code || seen.Id != id || seen.Text != text ||
-                Digest(before) != seen.Snapshot)
-                throw new InvalidDataException("비교 후 내용이 바뀌었습니다. 다시 비교하세요.");
-            backup = $".ked-backup-{Guid.NewGuid():N}";
-            var folder = Directory.CreateDirectory(Path.Combine(batch.Root, "backup")).FullName;
-            File.WriteAllText(Path.Combine(folder, ".gitignore"), "*\n");
-            foreach (var name in seen.Names)
-            {
-                ContentUnit.CheckPath(name);
-                if (name.Contains('/') || !name.EndsWith(".yarn")) throw new InvalidDataException("잘못된 백업 대상입니다.");
-                var file = Game + "/" + name;
-                var source = PathOf(copy, file);
-                if (CastingBatch.Fingerprint(source) != before[file]) throw new IOException("백업 대상이 바뀌었습니다.");
-                File.Move(source, Path.Combine(folder, name));
-            }
-            batch.Add(folder, Path.Combine(_root, backup));
-        }
-
-        var check = compose(copy);
-        if (check.Conflicts.Length > 0)
-        {
-            string code = Guid.NewGuid().ToString("N");
-            _offer = (code, Digest(before), id, text, check.Conflicts);
-            return new(false, "게임 수동 변경 · 미반영 · 원본을 백업한 뒤 다시 합성할 수 있습니다.\n" + check.Comparison, code);
-        }
-
+        StageCheck check = before.Keys.Any(Staged) ? compose(copy) : new([],null,[]);
+        if (check.Conflicts.Length != 0) throw new InvalidDataException("합성 충돌 · " + check.Comparison);
         var after = Snapshot(copy);
-        var gameFiles = before.Keys.Where(k => k.StartsWith(Game + "/", StringComparison.Ordinal)).ToArray();
-        foreach (var file in gameFiles.Where(k => k.EndsWith(KedProject.ProgressionSuffix)))
-            if (after.GetValueOrDefault($"{Manuscript}/exported/{Path.GetFileName(file)}") != before[file])
-                throw new InvalidDataException("분기 진행이 바뀌었습니다. 독립판에서 구조를 확인하세요.");
-        bool Staged(string k) => k.StartsWith(Manuscript + "/staging/", StringComparison.Ordinal) && k.EndsWith(".yarn");
-        bool Archive(string k) => Staged(k) && k.EndsWith(".retired.yarn");
-        var removed = before.Keys.Except(after.Keys).ToArray();
-        if (removed.Any(k => !Archive(k)) || after.Keys.Except(before.Keys).Any(k => k != Ledger && !Archive(k)))
-            throw new InvalidDataException("파일 구성이 바뀌었습니다. 독립판에서 원고와 연출 보관소를 확인하세요.");
-
-        if (after.ContainsKey(Ledger)) CheckLedger(copy, _story, PathOf(copy, Ledger));
-        var inspection = new DistributionStory(copy, _story);
-        inspection.Inspect(false, _root);
-        if (!inspection.ContainsLine(id)) throw new InvalidDataException("합성본에 선택한 줄이 없습니다.");
-        if (inspection.Warnings.Any()) throw new InvalidDataException(inspection.Warnings.First());
-        if (!before.SequenceEqual(Snapshot(_root))) throw new IOException("검사 중 작품이 바뀌었습니다. 다시 확인하세요.");
-
-        foreach (var file in removed) batch.Remove(PathOf(_root, file), before[file]);
-        foreach (var (name, hash) in after.OrderBy(p => p.Key.StartsWith(Game + "/", StringComparison.Ordinal)))
+        CheckOutputs(copy,after,true);
+        var script = new DistributionStory(copy);
+        script.Inspect(false,_root);
+        if (!script.ContainsLine(id)) throw new InvalidDataException("선택한 줄이 없습니다.");
+        foreach (var name in before.Keys.Union(after.Keys))
         {
-            if (before.GetValueOrDefault(name) == hash) continue;
-            if (name != Ledger && !Staged(name) && !name.StartsWith(Manuscript + "/story/", StringComparison.Ordinal)
-                && !name.StartsWith(Manuscript + "/exported/yarn/", StringComparison.Ordinal)
-                && !(name.StartsWith(Game + "/", StringComparison.Ordinal) && name.EndsWith(".yarn")))
-                throw new InvalidDataException($"대사 외의 파일이 바뀌었습니다 · {Path.GetFileName(name)}");
-            batch.Add(PathOf(copy, name), PathOf(_root, name), before.GetValueOrDefault(name));
+            var old = before.GetValueOrDefault(name);
+            if (old == after.GetValueOrDefault(name)) continue;
+            if (!Writable(name) || Output(name) && old != null && !before.ContainsKey(Delivery))
+                throw new InvalidDataException($"확인되지 않은 변경 · {name}");
+            if (after.ContainsKey(name)) batch.Add(PathOf(copy,name),PathOf(_root,name),old);
+            else batch.Remove(PathOf(_root,name),old!);
         }
-        File.WriteAllBytes(PathOf(copy, Receipt), JsonSerializer.SerializeToUtf8Bytes(Digest(after)));
-        batch.Add(PathOf(copy, Receipt), PathOf(_root, Receipt), before.GetValueOrDefault(Receipt));
+        File.WriteAllBytes(PathOf(copy,Receipt),JsonSerializer.SerializeToUtf8Bytes(Digest(after)));
+        batch.Add(PathOf(copy,Receipt),PathOf(_root,Receipt),before.GetValueOrDefault(Receipt));
+        if (!before.SequenceEqual(Snapshot(_root))) throw new IOException("검사 중 작품이 바뀌었습니다.");
+        verify?.Invoke();
         batch.Commit();
-        _version = Digest(after, sourceOnly: true);
-        _writerVersion = WriterVersion(after);
-        _lastLedger = after.GetValueOrDefault(Ledger);
-        _opened = Digest(after);
-        return new(true, $"{id} · 저장·합성 완료" +
-            (backup == null ? "" : $" · 원본 백업 {backup}") +
+        after[Receipt] = CastingBatch.Fingerprint(PathOf(_root,Receipt))!;
+        _opened = after;
+        return new(true,$"{id} · 저장·합성 완료" +
             (check.Reviews.Length == 0 ? "" : $" · 연출 기준 문구 재검토 {check.Reviews.Length}줄"));
     }
 }

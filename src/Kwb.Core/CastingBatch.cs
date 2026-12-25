@@ -9,7 +9,9 @@ internal sealed class CastingBatch : IDisposable
 
     internal CastingBatch(string project)
     {
-        Root = Directory.CreateDirectory(Path.Combine(project, $".ked-cast-{Guid.NewGuid():N}")).FullName;
+        var folder = Path.Combine(project,".ked");
+        ContentUnit.RejectLink(folder);
+        Root = Directory.CreateDirectory(Path.Combine(folder,Guid.NewGuid().ToString("N"))).FullName;
     }
 
     internal void Add(string path, string destination, string? oldHash = null)
@@ -25,10 +27,13 @@ internal sealed class CastingBatch : IDisposable
 
     internal static void RequireRecovered(string project)
     {
-        foreach (var folder in Directory.EnumerateDirectories(project, ".ked-cast-*"))
+        var local = Path.Combine(project,".ked");
+        ContentUnit.RejectLink(local);
+        if (!Directory.Exists(local)) return;
+        foreach (var folder in Directory.EnumerateDirectories(local))
         {
             ContentUnit.RejectLink(folder);
-            if (File.Exists(Path.Combine(folder,"pending.json")))
+            if (Path.GetFileName(folder) is "tools-compose" or "director-recovery" || File.Exists(Path.Combine(folder,"pending.json")))
                 throw new InvalidDataException($"이전 저장 결과를 확인하세요. 복구 자료 · {folder}");
         }
     }

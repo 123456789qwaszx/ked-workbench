@@ -40,7 +40,7 @@ public sealed partial class ProjectWindowTests
         using Bench bench = new();
         var starter = new FakeStarter();
         var root = FakeProject.Make(bench.Work, "draft", "모래 시장");
-        FakeProject.AddStory(root, "day", game: true);
+        FakeProject.AddManuscript(root);
         var session = MakeSession(root,starter);
         HeadlessUi.Run(() =>
         {
@@ -71,7 +71,7 @@ public sealed partial class ProjectWindowTests
         using Bench bench = new();
         var starter = new FakeStarter();
         var root = FakeProject.Make(bench.Work);
-        FakeProject.AddStory(root, "day", staging: true, game: true);
+        FakeProject.AddManuscript(root);
         var session = MakeSession(root,starter);
 
         HeadlessUi.Run(() =>
@@ -95,9 +95,8 @@ public sealed partial class ProjectWindowTests
     }
     private static WorkbenchSession MakeSession(string root,FakeStarter starter)
     {
-        var path = KedProject.Read(root).Project!.Stories.Single().Manuscripts.Single();
-        var writer = new Tool("writer","writer","스토리","1",path,Binary.Capture(path),null);
-        return new(new Start(1,Start.NewId(),Start.Now+60,root,"작품","day",root,true,"Classic","",null,null,
-            [],null,null,[writer]),starter);
+        var path = KedProject.Target(root,"writer");
+        var writer = new Tool("writer","writer","스토리","1.0.0",Binary.Capture(path),null,null);
+        return new(FakeProject.Spec(root) with { Tools = [writer] },starter);
     }
 }

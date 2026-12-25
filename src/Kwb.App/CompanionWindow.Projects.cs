@@ -20,9 +20,9 @@ internal sealed partial class CompanionWindow
     private void AddTemplate()
     {
         var spec = _session.Spec;
-        _templateName.Text = spec.Template;
+        _templateName.Text = _session.Manifest.Template.Id;
         _light.Fill = spec.Problem != null ? Look.Blocked : spec.Player == null ? TemplateWarning : Look.Ok;
-        string info = $"{spec.Template} · {spec.Problem ?? spec.Detail}\n작품 · {spec.Name}";
+        string info = $"{_session.Manifest.Template.Id} · {spec.Problem ?? _session.Manifest.Template.Version}\n작품 · {_session.Manifest.Name}";
         ToolTip.SetTip(_template, info);
         AutomationProperties.SetName(_template, info);
         _templateName.MaxWidth = 188;

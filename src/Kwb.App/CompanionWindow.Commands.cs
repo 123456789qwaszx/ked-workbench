@@ -53,7 +53,7 @@ internal sealed partial class CompanionWindow
         if (!IsVisible || _folder != bench.Folder) return;
         Note(reply switch
         {
-            "completed" => "연결됨 · " + _session.Spec.Name,
+            "completed" => "연결됨 · " + _session.Manifest.Name,
             "preparing" => "연출 창에서 프로젝트를 확인하고 ‘연출 시작’을 누르세요.",
             "closed" => "도구 종료 · 설치와 버전을 확인하세요.",
             "rejected" => "편집 중인 작품을 확인하세요.",
@@ -88,7 +88,7 @@ internal sealed partial class CompanionWindow
         var spec = _session.Spec;
         var state = _session.InspectGame(spec.Root);
         var location = _session.PositionLabel(state);
-        var context = spec.Story == null ? spec.Name : $"{spec.Name} / {spec.Story}";
+        var context = _session.Manifest.Name;
         _position.Text = $"{context} · {location.Label}";
         ToolTip.SetTip(_position, spec.Root);
         _position.Foreground = location.Available ? Look.OkText : Look.Soft;
@@ -101,9 +101,9 @@ internal sealed partial class CompanionWindow
         _state = state;
         Note(state switch
         {
-            GameState.Starting or GameState.Running => $"작품 · {spec.Name}",
+            GameState.Starting or GameState.Running => $"작품 · {_session.Manifest.Name}",
             GameState.Unknown => "외부 게임 확인 필요 · Alt+Tab으로 전환",
-            _ => spec.Problem ?? spec.Detail
+            _ => spec.Problem ?? _session.Manifest.Template.Version
         });
     }
 }

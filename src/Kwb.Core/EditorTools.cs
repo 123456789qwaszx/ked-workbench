@@ -4,7 +4,7 @@ namespace Kwb.Core;
 
 public sealed partial class WorkbenchSession
 {
-    private sealed record EditorWindow(string Folder, string? Story, string Path, IStartedProcess Process, WorkspaceWire Wire)
+    private sealed record EditorWindow(string Folder, string Path, IStartedProcess Process, WorkspaceWire Wire)
     {
         public (string Request, long Revision)? Followed;
         public bool Unsupported;
@@ -21,8 +21,7 @@ public sealed partial class WorkbenchSession
             if (role == ToolsFile.StagerRole) _stagerStop?.Cancel();
             return null;
         }
-        return Spec.Root == editor.Folder &&
-            (role == ToolsFile.AssetsRole || Spec.Story == editor.Story) ? editor.Process : null;
+        return Spec.Root == editor.Folder ? editor.Process : null;
     }
 
     private RunResult LaunchEditor(WorkbenchView bench, Ked.Workbench.Tool button, string path, PlayerReading? location = null)
@@ -53,15 +52,21 @@ public sealed partial class WorkbenchSession
                 _ => $"{button.Label} 실행 여부를 조회하지 못했습니다.\n잠시 후 ‘{action}’ 버튼을 다시 누르세요. 계속되면 작업 관리자에서 {file} 항목을 확인하세요."
             });
         }
-        if (!Directory.Exists(path) && !File.Exists(path)) return new(false, "대상 파일을 다시 확인하세요.");
-        var sync = role == ToolsFile.WriterRole && Spec.Story != null ?
-            new StorySync(Spec.Root, Spec.Story) : null;
+        if (role == ToolsFile.StagerRole && !Directory.Exists(path))
+        {
+            var dialogue = ContentUnit.Resolve(Spec.Root,"story/exported/yarn");
+            if (!Directory.Exists(dialogue) || !Directory.EnumerateFiles(dialogue,"*.yarn").Any())
+                return new(false,"스토리에서 먼저 대사를 내보내세요.");
+        }
+        else if (!Directory.Exists(path) && !File.Exists(path)) return new(false, "대상 파일을 다시 확인하세요.");
+        var sync = role == ToolsFile.WriterRole ?
+            new StorySync(Spec.Root) : null;
         string session = WorkspaceWire.NewId();
         if (location != null && (role != ToolsFile.StagerRole || !Verified(location))) return new(false, "대사 위치가 바뀌었습니다.");
         string[] arguments = location == null ? [path] : [path, "--line", location.Line!];
         var result = _starter.StartEditor(exe, Path.GetDirectoryName(exe)!, arguments, session);
         if (result.Process == null || !result.Ok) return new(false, result.Problem ?? "도구를 실행할 수 없습니다.");
-        _editors[role] = new(Spec.Root, Spec.Story, path, result.Process, new WorkspaceWire(session, role, path));
+        _editors[role] = new(Spec.Root, path, result.Process, new WorkspaceWire(session, role, path));
         if (sync != null) ListenForSave(session,_editors[role],sync);
         if (role == ToolsFile.StagerRole) ListenForStagePreview(session, _editors[role]);
         _ = Request("Used",role);
@@ -70,7 +75,7 @@ public sealed partial class WorkbenchSession
 
     private CancellationTokenSource? _stagerStop;
 
-    // 연출 F6도 런처가 Player 요청 번호를 발급한다. 연출 창은 줄 ID만 보낸다.
+    // 연출 F6도 Workbench가 Player 요청 번호를 발급한다. 연출 창은 줄 ID만 보낸다.
     private void ListenForStagePreview(string session, EditorWindow editor)
     {
         _stagerStop?.Cancel();
@@ -86,7 +91,7 @@ public sealed partial class WorkbenchSession
                 try
                 {
                     if (stop.IsCancellationRequested || !_observe || Suspended || Saving ||
-                        call.Value is not { Length: > 0 } line || editor.Story == null ||
+                        call.Value is not { Length: > 0 } line ||
                         call.Revision <= last || Environment.TickCount64 >= call.Deadline ||
                         OwnedEditor(ToolsFile.StagerRole) != editor.Process)
                     {
@@ -99,7 +104,7 @@ public sealed partial class WorkbenchSession
                         result.SetResult("unavailable");
                         return;
                     }
-                    var play = PreviewLine(editor.Folder, editor.Story, line);
+                    var play = PreviewLine(editor.Folder, line);
                     result.SetResult(play.Ok ? "sent" : "failed");
                     if (!play.Ok) SaveStatus?.Invoke(play.Message);
                 }
@@ -156,8 +161,8 @@ public sealed partial class WorkbenchSession
     {
         if (_following || !FollowPlayer || !_observe || Suspended || Saving ||
             _player.Channel is not { } channel || channel.Folder != Spec.Root ||
-            channel.Read() is not { Connected: true, Report: { Line: { } line, Revision: > 0 } report, Request: { Story: { } story } request } ||
-            report.Mode is "idle" or "home" or "stand" or "error" || Spec.Story != story)
+            channel.Read() is not { Connected: true, Report: { Line: { } line, Revision: > 0 } report, Request: { } request } ||
+            report.Mode is "idle" or "home" or "stand" or "error")
             return null;
         var position = (request.Id, report.Revision);
         var targets = new List<(string Role, EditorWindow Editor)>();
@@ -168,13 +173,13 @@ public sealed partial class WorkbenchSession
             if (editor.Unsupported || editor.Followed == position) continue;
             targets.Add((role, editor));
         }
-        if (targets.Count == 0 || Project()?.Project is not { } project || project.Folder != channel.Folder)
+        if (targets.Count == 0)
             return null;
         _following = true;
         try
         {
             // 원본 확인은 새 위치마다 한 번만 수행하고, 확인 중 재생이 진행되면 다음 위치를 기다린다.
-            bool valid = await Task.Run(() => SourceMatches(project, request, report));
+            bool valid = await Task.Run(() => SourceMatches(channel.Folder, request, report));
             if (!_observe || Suspended || !FollowPlayer || Saving || _player.Channel != channel ||
                 channel.Read() is not { Connected: true } now || now.Request.Id != request.Id ||
                 now.Report?.Revision != report.Revision || now.Report.Line != line ||

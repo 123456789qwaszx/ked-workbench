@@ -8,10 +8,8 @@ public sealed record StandTarget(string Character,string? Outfit,string? Express
 
 public sealed partial class WorkbenchSession
 {
-    private const string SelectionFile = "ked-player.json";
     private PlayerLink? _link;
     private PlayerLink _player => _link ??= new(_starter);
-    public ProjectRead Project() => KedProject.Read(Spec.Root);
     internal static bool ContentError(Exception e) => e is IOException or UnauthorizedAccessException or
         InvalidDataException or JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException;
     public IStartedProcess? OwnedGame(string folder) => _player.Owned(folder);
@@ -36,63 +34,66 @@ public sealed partial class WorkbenchSession
         return new(play.Ok ? GameState.Starting : state,play.Message);
     }
 
-    public PlayResult PreviewLine(string folder,string story,string id,long? atUs = null) =>
-        folder == Spec.Root && story == Spec.Story ? Play(atUs == null ? "previewLine" : "seek",id,atUs)
-            : new(PlayOutcome.Failed,"작품과 이야기를 다시 확인하세요.");
+    public PlayResult PreviewLine(string folder,string id,long? atUs = null) =>
+        folder == Spec.Root ? Play(atUs == null ? "previewLine" : "seek",id,atUs)
+            : new(PlayOutcome.Failed,"작품을 다시 확인하세요.");
 
     internal void CheckSelection()
     {
-        string file = ContentUnit.Resolve(Spec.Root, SelectionFile);
-        if ((File.Exists(file) ? Binary.Capture(file).Hash : null) != Spec.SelectionHash)
-            throw new InvalidDataException("작품의 Player 선택이 바뀌었습니다. 런처에서 다시 여세요.");
+        Spec.CheckProject();
+        CastingBatch.RequireRecovered(Spec.Root);
     }
 
+    private PlayResult PlayAfterSave(string line) => PlayCore("previewLine",line);
+
     public PlayResult Play(string intent, string? line = null,long? atUs = null,StandTarget? stand = null,
-        string? fromHome = null, DateTime? expected = null, string? storyOverride = null)
+        string? fromHome = null, DateTime? expected = null) => Saving
+        ? new(PlayOutcome.Failed,"저장이 끝난 뒤 다시 실행하세요.")
+        : PlayCore(intent,line,atUs,stand,fromHome,expected);
+
+    private PlayResult PlayCore(string intent, string? line = null,long? atUs = null,StandTarget? stand = null,
+        string? fromHome = null, DateTime? expected = null)
     {
         static PlayResult Fail(string message) => new(PlayOutcome.Failed,message);
         try
         {
             if (Spec.Problem != null || Spec.Player == null) return Fail(Spec.Problem ?? "런처에서 Player를 확인하세요.");
-            if (intent != "studioHome" && !Spec.Features.Contains(intent)) return Fail("이 Player에서는 지원하지 않는 동작입니다.");
-            if (Project().Project is not { } project || (intent == "story" ? storyOverride ?? Spec.Story : Spec.Story) is not { } story ||
-                !project.Stories.Any(s => s.Name == story && s.HasGame)) return Fail("게임 구성에서 재생할 이야기를 선택하세요.");
+            if (!Spec.Features.Contains(intent)) return Fail(intent == "previewStart" ? "처음부터 미리보기를 지원하지 않습니다. 게임 홈에서 시작하세요." : "지원하지 않는 동작입니다.");
             CheckSelection();
-            var binding = Spec.Binding == null ? null : TemplateBinding.Read(System.Text.Encoding.UTF8.GetBytes(Spec.Binding));
-            if (binding != null && binding.Story != story) return Fail("템플릿에서 사용하는 이야기를 선택하세요.");
             var folder = Spec.Root;
-            StorySync.CheckCurrent(folder,story);
-            if (binding != null && intent == "studioHome") new DistributionStory(folder,story).Inspect(false);
-            if (intent is "previewLine" or "line" or "seek")
+            StorySync.CheckCurrent(folder);
+            if (Spec.Features.Contains("schedule") && !File.Exists(ContentUnit.Resolve(folder,"game/cycle/schedule.json")))
+                return Fail("일정 파일이 없습니다.");
+            var script = new DistributionStory(folder);
+            script.Inspect(false);
+            if (intent is "previewLine" or "seek")
             {
                 var raw = line?.StartsWith("line:",StringComparison.Ordinal) == true ? line[5..] : line;
-                if (string.IsNullOrWhiteSpace(raw) || !DistributionStory.HasUniqueLine(project,story,raw) ||
-                    intent == "seek" && atUs is null or < 0) return Fail("선택한 줄과 시간을 확인하세요.");
+                if (raw == null || !script.ContainsLine(raw) || !System.Text.RegularExpressions.Regex.IsMatch(raw,@"\A[\w-]+\z") ||
+                    stand != null || (intent == "seek" ? atUs is null or < 0 : atUs != null)) return Fail("줄과 시간을 확인하세요.");
                 line = "line:" + raw;
             }
+            else if (line != null || atUs != null || (intent == "stand") != (stand != null))
+                return Fail("실행 인수를 확인하세요.");
+            if (stand != null && (stand.Character == null || stand.Outfit != null || stand.Expression != null ||
+                new[]{stand.Character,stand.Background,stand.Beside}.Any(k => k != null &&
+                (k.StartsWith("--",StringComparison.Ordinal) || !System.Text.RegularExpressions.Regex.IsMatch(k,@"\A[\w-]+\z")))))
+                return Fail("인물과 배경 키를 확인하세요.");
             string id = Start.NewId();
-            ReadingRequest? request = null;
-            if (binding != null || _observe && Spec.Features.Contains("reading"))
-            {
-                string? source = null;
-                try { source = SourceVersion(folder,story); } catch (Exception e) when (ContentError(e)) { }
-                request = new(id,intent == "stand" ? null : story,intent is "previewLine" or "seek" ? line : null,
-                    source,binding,intent,Spec.Features.Contains("replaceText"),
-                    Spec.Features.Contains("dialogue") ? report => Report(id, report) : null, fromHome);
-            }
+            var request = new ReadingRequest(id,Spec.ProjectId,line,SourceVersion(folder),intent,
+                Spec.Features.Contains("replaceText"), report => Report(id, report), fromHome);
             Spec.Player.Verify();
             string exe = Spec.Player.Path;
             var result = intent switch
             {
                 "studioHome" => _player.Title(folder,exe,request),
-                "story" => _player.StudioStory(folder,story,exe,request),
+                "previewStart" => _player.PreviewStart(folder,exe,request),
                 "previewLine" => _player.PreviewLine(folder,line!,exe,request),
-                "line" => _player.GoToLine(folder,line!,exe,request),
                 "seek" => _player.Seek(folder,line!,atUs!.Value,exe,request),
                 "stand" when stand != null => _player.ShowStand(folder,stand,exe,expected,request),
                 _ => Fail("실행할 동작을 확인하세요.")
             };
-            if (result.Ok) _ = Request("Used",intent == "story" ? "story:"+story : intent);
+            if (result.Ok) _ = Request("Used",intent);
             return result;
         }
         catch (Exception e) when (ContentError(e)) { return Fail(e.Message); }

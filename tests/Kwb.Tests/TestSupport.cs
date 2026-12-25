@@ -36,53 +36,34 @@ internal sealed class TempFolder : IDisposable
 }
 internal static class FakeProject
 {
-    /// <summary>프로젝트의 뿌리를 세운다 — <c>ked-project.json</c>만. 폴더의 경로를 돌려준다.</summary>
-    public static string Make(string parent, string folderName = "작품", string? name = "지어낸 작품", string? player = null)
+    public static string Make(string parent, string folderName = "작품", string name = "지어낸 작품")
     {
-        string project = Path.Combine(parent, folderName);
-        Directory.CreateDirectory(project);
-
-        string nameLine = name is null ? string.Empty : $$""", "name": "{{name}}" """;
-        string playerLine = player is null ? string.Empty : $$""", "player": "{{player}}" """;
-        File.WriteAllText(Path.Combine(project, KedProject.FileName), $$"""{ "format": "ked-project/1"{{nameLine}}{{playerLine}} }""");
-        return project;
+        var root = Directory.CreateDirectory(Path.Combine(parent,folderName)).FullName;
+        Directory.CreateDirectory(Path.Combine(root,".ked"));
+        Spec(root,name);
+        return root;
     }
 
-    /// <summary>이야기 하나를 더한다 — 원고 · 연출 층 · 게임 쪽의 진행 JSON을 고른 대로. 이야기 폴더를 돌려준다.</summary>
-    public static string AddStory(string project, string story, bool manuscript = true, bool staging = false, bool game = false)
+    public static Ked.Workbench.Start Spec(string root,string name = "작품")
     {
-        string folder = Path.Combine(project, KedProject.StoriesFolderName, story);
-        Directory.CreateDirectory(folder);
-
-        if (manuscript)
+        var file = Path.Combine(root,"ked-project.json");
+        if (!File.Exists(file))
         {
-            File.WriteAllText(Path.Combine(folder, story + KedProject.ManuscriptSuffix), "{}");
+            var manifest = new Ked.Workbench.Manifest("ked-project/2",Ked.Workbench.Start.NewId(),name,
+                new("ked-template-classic","0.7.2",new string('a',64),1,1));
+            File.WriteAllBytes(file,System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(manifest,Ked.Workbench.Wire.Json));
         }
-
-        if (staging)
-        {
-            Directory.CreateDirectory(Path.Combine(folder, KedProject.StagingFolderName));
-        }
-
-        if (game)
-        {
-            string gameFolder = Path.Combine(project, KedProject.GameFolderName, KedProject.GameStoryFolderName, story);
-            Directory.CreateDirectory(gameFolder);
-            File.WriteAllText(Path.Combine(gameFolder, story + "_01.progression.json"), "{}");
-        }
-
-        return folder;
+        using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(file));
+        return new(2,Ked.Workbench.Start.NewId(),Ked.Workbench.Start.Now+60,root,
+            doc.RootElement.GetProperty("projectId").GetString()!,Ked.Workbench.Binary.Capture(file).Hash,
+            root,true,false,null,[],"Player 없음",new[]{"writer","assets","stager"}.Select(role =>
+                new Ked.Workbench.Tool(role,role,role,"1.0.0",null,"설치 필요",null)).ToArray());
     }
 
-    /// <summary>몸짓 저작본 하나를 더한다 — 파일의 경로를 돌려준다.</summary>
-    public static string AddMotions(string project, string name = "cards")
+    public static void AddManuscript(string root)
     {
-        string folder = Path.Combine(project, KedProject.MotionsFolderName);
-        Directory.CreateDirectory(folder);
-
-        string file = Path.Combine(folder, name + KedProject.MotionAuthoringSuffix);
-        File.WriteAllText(file, "{}");
-        return file;
+        Directory.CreateDirectory(Path.Combine(root,"story"));
+        File.WriteAllText(KedProject.Target(root,"writer"),"{}");
     }
 }
 

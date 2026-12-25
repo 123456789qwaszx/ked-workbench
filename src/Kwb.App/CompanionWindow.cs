@@ -52,7 +52,6 @@ internal sealed partial class CompanionWindow : Window
         _keys = ReadKeys(KeysFile);
         _folder = session.Spec.Root;
         session.SaveStatus += ShowSave;
-        session.ConfirmBackup = ConfirmBackup;
         Closing += (_, e) =>
         {
             if (_checkingEditor) { e.Cancel = true; return; }
@@ -65,7 +64,7 @@ internal sealed partial class CompanionWindow : Window
             }
 
         };
-        Closed += (_, _) => { session.ConfirmBackup = null; session.SaveStatus -= ShowSave; session.Suspended = true; };
+        Closed += (_, _) => { session.SaveStatus -= ShowSave; session.Suspended = true; };
         Title = "KED Studio";
         Background = Look.Nav;
         CanResize = false;
@@ -175,24 +174,6 @@ internal sealed partial class CompanionWindow : Window
         _note.MaxLines = steps ? 0 : vertical ? 3 : 1;
         _note.TextWrapping = steps || vertical ? TextWrapping.Wrap : TextWrapping.NoWrap;
         if (steps) Dispatcher.UIThread.Post(() => PositionBar(false));
-    }
-
-    private Task<bool> ConfirmBackup(string files)
-    {
-        var cancel = new Button { Content = "보류", IsDefault = true, IsCancel = true };
-        var yes = new Button { Content = "원본 백업 후 다시 합성" };
-        var dialog = new Window { Title = "게임 원본 변경 감지", Width = 460, SizeToContent = SizeToContent.Height,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, CanResize = false,
-            Content = new StackPanel { Margin = new Thickness(20), Spacing = 12, Children =
-            {
-                new ScrollViewer { MaxHeight = 230, Content = new TextBlock { Text = files, TextWrapping = TextWrapping.Wrap } },
-                new TextBlock { Text = "다시 합성하면 수동 변경은 작품의 .ked-backup 폴더에만 남습니다.",
-                    TextWrapping = TextWrapping.Wrap },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { cancel, yes } }
-            } } };
-        cancel.Click += (_, _) => dialog.Close(false);
-        yes.Click += (_, _) => dialog.Close(true);
-        return dialog.ShowDialog<bool>(this);
     }
 
 }

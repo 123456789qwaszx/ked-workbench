@@ -47,12 +47,15 @@ public sealed partial class App : Application
                 session.ObservePlayer(false);
                 stop.Cancel();
             };
+            bool closing = false;
             Status Handle(Command cmd)
             {
-                if (cmd.Deadline <= Environment.TickCount64 || cmd.Action != "GetState" && cmd.Session != spec.Id)
+                if (closing && cmd.Action is not ("Close" or "GetState") || cmd.Deadline <= Environment.TickCount64 || (cmd.Action != "GetState" || cmd.Session != null) && (cmd.Session != spec.Id || cmd.ProjectId != spec.ProjectId))
                     throw new InvalidDataException();
                 string result = "ok";
                 bool Blocked() => session.Saving || session.ActiveEditors || window?.Busy == true;
+                if (cmd.Action is not ("CloseGame" or "Close" or "CloseToolbar" or "GetState"))
+                    spec.CheckProject();
                 switch(cmd.Action)
                 {
                     case "GetState": break;
@@ -76,26 +79,25 @@ public sealed partial class App : Application
                         else window?.Close();
                         break;
                     case "Editor":
-                        if (window == null || cmd.Value == null || session.FindTool(cmd.Value) == null ||
-                            cmd.Tool?.Target is { } file && (cmd.Value != "writer" || !session.SelectManuscript(file))) result = "blocked";
+                        if (window == null || cmd.Value == null || session.FindTool(cmd.Value) == null) result = "blocked";
                         else window.RequestEditor(cmd.Value);
                         break;
                     case "Game":
                         result = session.EnterGame(cmd.Value).Note;
                         break;
-                    case "PlayStory":
-                        result = session.Play("story", storyOverride:cmd.Value).Message;
+                    case "PreviewStart":
+                        result = session.Play("previewStart").Message;
                         break;
                     case "CloseGame":
                         if (Blocked() || session.OwnedGame(spec.Root)?.RequestClose() != true) result = "blocked";
                         break;
                     case "Close":
                         if (Blocked() || session.WorkspaceInUse(spec.Root)) result = "blocked";
-                        else window?.Close();
+                        else { closing = true; window?.Close(); timer.Start(); }
                         break;
                     default: result = "unsupported"; break;
                 }
-                return new(spec.Id,spec.Root,window?.IsVisible == true,session.InspectGame(spec.Root).ToString(),
+                return new(spec.Id,spec.ProjectId,spec.ProjectHash,spec.Root,window?.IsVisible == true,session.InspectGame(spec.Root).ToString(),
                     session.Saving,session.ActiveEditors,window?.Busy == true,result,window?.Keys,Environment.ProcessId);
             }
             _ = Ked.Workbench.Control.Listen(Wire.Pipe(spec.Settings),

@@ -7,7 +7,7 @@ public class ContractTests
     public async Task RoundTrip()
     {
         using var stream = new MemoryStream();
-        var cmd = new Command(Start.NewId(), "Activate", "한글 경로");
+        var cmd = new Command(2,Start.NewId(),Start.NewId(),Start.NewId(),"Activate",new("한글 경로"));
         await Wire.Write(stream, cmd, default);
         stream.Position = 0;
         Assert.Equal(cmd, await Wire.Read<Command>(stream, default));

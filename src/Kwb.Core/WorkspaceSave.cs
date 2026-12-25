@@ -27,7 +27,7 @@ public sealed partial class WorkbenchSession
             async void Run(object? _)
             {
                 if (stop.IsCancellationRequested || Saving || call.Value is not { Length: > 0 } ||
-                    call.Revision <= revision || editor.Story == null || Environment.TickCount64 >= call.Deadline ||
+                    call.Revision <= revision || Environment.TickCount64 >= call.Deadline ||
                     OwnedEditor(ToolsFile.WriterRole) != editor.Process)
                 { result.SetResult("rejected"); return; }
                 revision = call.Revision;
@@ -47,54 +47,48 @@ public sealed partial class WorkbenchSession
 
     private async Task<string> SaveDialogue(EditorWindow editor, StorySync sync, WorkspaceCall call)
     {
-        if (Spec.Story != editor.Story || Spec.Root != editor.Folder) return "rejected";
+        if (Spec.Root != editor.Folder) return "rejected";
         try { CheckSelection(); }
         catch (Exception e) when (ContentError(e)) { SaveStatus?.Invoke(e.Message); return "conflict"; }
-        if (FindTool(ToolsFile.StagerRole) is not { Program: { } program, Composer: { } composer }) return "tools";
-        try { program.Verify(); composer.Verify(); }
-        catch (Exception e) when (ContentError(e)) { SaveStatus?.Invoke(e.Message); return "tools"; }
-        string exe = program.Path, cli = composer.Path;
-        ContentUnit.RejectLink(cli);
-        if (!File.Exists(cli)) return "tools";
+        var tools = FindTool(ToolsFile.StagerRole);
         var stager = OwnedEditor(ToolsFile.StagerRole);
         var stage = stager == null ? null : _editors[ToolsFile.StagerRole].Wire;
-        if (stage == null && _starter.InspectEditor(exe, out _) != EditorPresence.None) return "busy";
+        if (stage == null && tools?.Program is { } program && _starter.InspectEditor(program.Path, out _) != EditorPresence.None) return "busy";
         bool saved = false;
         string line = call.Value!;
-        string story = editor.Story!;
         try
         {
             if (stage != null && (await stage.Send(stage.Create("pause",call.Request)))?.Result != "completed")
                 return "busy";
             SaveStatus?.Invoke("대사 내보내기 · 사본에서 합성 중");
-            Task<SyncResult> Attempt(string? confirmation) => Task.Run(() =>
+            var result = await Task.Run(() =>
             {
                 void Export(string copy)
                 {
                     var dir = Directory.GetParent(copy)!.Name;
                     var wire = editor.Wire;
-                    var request = wire.Create("export",dir[".ked-cast-".Length..],call.Revision,9500);
+                    if (Environment.TickCount64 >= call.Deadline - 10000)
+                        throw new InvalidDataException("내보내기 요청이 만료되었습니다.");
+                    var request = wire.Create("export",dir,call.Revision,9500);
                     if (wire.Send(request).GetAwaiter().GetResult()?.Result != "completed")
                         throw new InvalidDataException("내보내기 실패");
                 }
                 StageCheck Compose(string copy)
                 {
                     CheckSelection();
+                    if (tools?.Composer is not { } composer) throw new FileNotFoundException("연출 합성 도구를 설치하세요.");
                     composer.Verify();
-                    var check = ComposeWorkspace(cli,copy,story);
+                    return ComposeWorkspace(composer.Path,copy);
+                }
+                return sync.Save(line,Export,Compose,() =>
+                {
                     if (Environment.TickCount64 >= call.Deadline - 4000 || editor.Process.HasExited || stager?.HasExited == true)
                         throw new InvalidDataException("편집기 연결을 다시 확인하세요.");
                     CheckSelection();
-                    return check;
-                }
-                return sync.Save(line,call.Request,confirmation,Export,Compose);
+                });
             });
-            var result = await Attempt(null);
-            if (result.Confirmation is { } code && ConfirmBackup is { } confirm &&
-                await confirm(result.Message) && Environment.TickCount64 < call.Deadline - 12000 &&
-                OwnedEditor(ToolsFile.WriterRole) == editor.Process)
-                result = await Attempt(code);
             saved = result.Saved;
+            _player.Channel?.Invalidate();
             SaveStatus?.Invoke(result.Message.Split('\n')[0]);
             if (!saved) return "conflict";
             if (call.Command == "save") return result.Message.Contains("재검토") ? "review" : "saved";
@@ -102,9 +96,14 @@ public sealed partial class WorkbenchSession
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or
             InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)
         {
+            if (e is FileNotFoundException && tools?.Composer == null)
+            {
+                SaveStatus?.Invoke("런처에서 Story Tools를 설치한 후 다시 저장하세요.");
+                return "tools";
+            }
             bool conflict = sync.Changed;
-            SaveStatus?.Invoke(conflict ? "외부 변경 · 원본과 입력을 비교하세요." :
-                "저장 보류 · 내보내기, 연출 박자와 합성 결과를 확인하세요.");
+            SaveStatus?.Invoke(conflict ? "외부 변경 · 원본과 입력을 비교하세요. " + e.Message :
+                "저장 보류 · " + e.Message);
             return conflict ? "conflict" : "failed";
         }
         finally
@@ -118,7 +117,7 @@ public sealed partial class WorkbenchSession
 
         var clock = Stopwatch.StartNew();
         if (OwnedEditor(ToolsFile.WriterRole) != editor.Process || OwnedGame(editor.Folder) == null ||
-            !PreviewLine(editor.Folder,story,line).Ok)
+            !PlayAfterSave(line).Ok)
         {
             SaveStatus?.Invoke("저장·합성 완료 · 미리보기 요청 실패 · 게임 연결을 확인하세요.");
             return "previewFailed";
@@ -130,7 +129,7 @@ public sealed partial class WorkbenchSession
             await Task.Delay(175);
             var report = CurrentReading();
             if (report?.Request != expected) break;
-            if (report is { Preview: true } && report.Line == line && report.Story == story && Verified(report))
+            if (report is { Preview: true } && report.Line == line && Verified(report))
             {
                 SaveStatus?.Invoke($"게임 표시 확인 · {line} · {clock.ElapsedMilliseconds} ms");
                 return "shown";
@@ -140,37 +139,36 @@ public sealed partial class WorkbenchSession
         return "sent";
     }
 
-    internal static StageCheck ComposeWorkspace(string cli,string copy,string story)
+    internal static StageCheck ComposeWorkspace(string cli,string copy)
     {
-        string staging = Path.Combine(copy,"stories",story,"staging");
-        // 명시적 외부 짝을 따르지 않는다. 표준 경로만 사본 안에서 자동 탐색한다.
-        if (File.Exists(Path.Combine(staging,"compose.json"))) throw new InvalidDataException();
-        StageCheck Run(bool dry)
+        string staging = Path.Combine(copy,"story","staging");
+        var info = new ProcessStartInfo(cli)
         {
-            var info = new ProcessStartInfo(cli)
-            {
-                CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = copy,
-                RedirectStandardOutput = true, RedirectStandardError = true,
-                ArgumentList = { "compose", staging, "--json", "--utf8" }
-            };
-            if (dry) info.ArgumentList.Add("--dry-run");
-            using var child = Process.Start(info) ?? throw new IOException();
-            var output = child.StandardOutput.ReadToEndAsync();
-            var errors = child.StandardError.ReadToEndAsync();
-            if (!child.WaitForExit(11500))
-            {
-                child.Kill(true);
-                child.WaitForExit();
-                throw new IOException();
-            }
-            _ = errors.GetAwaiter().GetResult();
-
-            using var json = JsonDocument.Parse(output.GetAwaiter().GetResult());
-            var root = json.RootElement;
-            return InspectComposition(root,dry,child.ExitCode);
+            CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = copy,
+            RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+            ArgumentList = { "compose", staging, "--json", "--utf8" }
+        };
+        info.Environment.Remove(Ked.Workbench.Start.Ticket);
+        info.Environment.Remove(WorkspaceWire.Variable);
+        info.Environment.Remove("KED_STUDIO_READING");
+        using var child = Process.Start(info) ?? throw new IOException();
+        var output = child.StandardOutput.ReadToEndAsync();
+        var errors = child.StandardError.ReadToEndAsync();
+        if (!child.WaitForExit(11500))
+        {
+            child.Kill(true);
+            child.WaitForExit();
+            throw new IOException();
         }
-        var plan = Run(true);
-        return plan.Conflicts.Length > 0 ? plan : Run(false);
+        _ = errors.GetAwaiter().GetResult();
+
+        using var json = JsonDocument.Parse(output.GetAwaiter().GetResult());
+        var root = json.RootElement;
+        if (root.GetProperty("dialogue").GetString() != Path.Combine(copy,"story","exported","yarn") ||
+            root.GetProperty("owner").GetString() != "Tools" || root.GetProperty("staging").GetString() != staging ||
+            root.GetProperty("out").GetString() != Path.Combine(copy,"game","script")) throw new InvalidDataException("합성 결과의 소유자와 대상 경로를 확인하세요.");
+        return InspectComposition(root,false,child.ExitCode);
     }
 
     internal static StageCheck InspectComposition(JsonElement root,bool dry,int exitCode)

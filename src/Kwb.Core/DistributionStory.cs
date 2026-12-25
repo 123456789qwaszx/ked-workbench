@@ -2,8 +2,7 @@ using System.Text.Json;
 
 namespace Kwb.Core;
 
-// 선택한 이야기의 재생본에서 정적인 참조만 찾는다. 동적 참조는 검토 시 추가 재료를 포함할 수 있다.
-internal sealed class DistributionStory(string root, string story)
+internal sealed class DistributionStory(string root)
 {
     internal HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
     internal HashSet<string> Music { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -50,11 +49,30 @@ internal sealed class DistributionStory(string root, string story)
 
     internal bool ContainsLine(string id) => _lines.Contains(id);
 
+    private sealed record IndexFile(string Format,string StartChapterId,string[] Chapters);
+
     internal void Inspect(bool allAssets, string? assetRoot = null)
     {
-        ContentUnit.CheckPath(story);
-        if (story.Contains('/')) throw new InvalidDataException("이야기 이름을 확인하세요.");
-        string folder = "game/story/" + story;
+        const string folder = "game/script";
+        var index = JsonSerializer.Deserialize<IndexFile>(File.ReadAllBytes(ContentUnit.Resolve(root,folder + "/index.json")),
+            Ked.Workbench.Wire.Json) ?? throw new InvalidDataException();
+        if (index.Format != "ked-script/1" || index.Chapters.Length == 0 ||
+            index.Chapters.Distinct(StringComparer.OrdinalIgnoreCase).Count() != index.Chapters.Length)
+            throw new InvalidDataException("재생 목차를 확인하세요.");
+        foreach (var file in index.Chapters)
+        {
+            ContentUnit.CheckPath(file);
+            if (file.Contains('/') || !file.EndsWith(KedProject.ProgressionSuffix,StringComparison.Ordinal))
+                throw new InvalidDataException("진행 파일 이름을 확인하세요.");
+            ReadChapter(folder + "/" + file);
+        }
+        if (!Chapters.Contains(index.StartChapterId)) throw new InvalidDataException("시작 챕터를 확인하세요.");
+        if (File.Exists(ContentUnit.Resolve(root,"game/cycle/schedule.json")))
+        {
+            using var schedule = Json("game/cycle/schedule.json");
+            foreach (var row in schedule.RootElement.EnumerateArray())
+                if (!Chapters.Contains(Text(row,"ChapterId"))) throw new InvalidDataException("일정 챕터를 확인하세요.");
+        }
         foreach (string file in Walk(root, folder))
             if (file.EndsWith(".yarn", StringComparison.OrdinalIgnoreCase) ||
                 file.EndsWith(KedProject.ProgressionSuffix, StringComparison.OrdinalIgnoreCase) ||
@@ -65,7 +83,10 @@ internal sealed class DistributionStory(string root, string story)
         foreach (string file in Files)
         {
             if (file.EndsWith(".yarn", StringComparison.OrdinalIgnoreCase)) ReadYarn(file);
-            else if (file.EndsWith(KedProject.ProgressionSuffix, StringComparison.OrdinalIgnoreCase)) ReadChapter(file);
+            else if (file.EndsWith(KedProject.ProgressionSuffix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!index.Chapters.Contains(file[(folder.Length+1)..])) throw new InvalidDataException("목차 밖의 진행 파일입니다.");
+            }
             else
             {
                 using var data = Json(file);
@@ -138,8 +159,9 @@ internal sealed class DistributionStory(string root, string story)
     {
         using var doc = Json(file);
         var chapter = doc.RootElement;
-        if (chapter.TryGetProperty("ChapterId", out var idValue) && idValue.ValueKind == JsonValueKind.String)
-            Chapters.Add(idValue.GetString()!);
+        var chapterId = Text(chapter,"ChapterId");
+        if (!Chapters.Add(chapterId) || Path.GetFileName(file) != chapterId + KedProject.ProgressionSuffix)
+            throw new InvalidDataException("챕터 ID가 겹치거나 파일 이름과 다릅니다.");
         string start = Text(chapter, "StartEpisodeId");
         Dictionary<string, string[]> graph = new(StringComparer.Ordinal);
         foreach (var node in chapter.GetProperty("Nodes").EnumerateArray())
@@ -171,44 +193,10 @@ internal sealed class DistributionStory(string root, string story)
         return tag < 0 ? null : line[(tag + 7)..].Split(' ')[0];
     }
 
-    // 자막에는 대화창이 없다. 이름이 있는 일반 대사를 우선하고 독백도 허용한다.
-    internal static string? DialogueExample(string root, string story)
-    {
-        string? fallback = null;
-        foreach (var file in Walk(root, "game/story/" + story))
-        {
-            if (!file.EndsWith(".yarn", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var raw in File.ReadLines(ContentUnit.Resolve(root, file)))
-            {
-                var line = DialogueText(raw);
-                if (line.StartsWith("//", StringComparison.Ordinal) || line.StartsWith("<<", StringComparison.Ordinal) ||
-                    line.StartsWith("->", StringComparison.Ordinal) || line.Contains("#caption", StringComparison.Ordinal) ||
-                    LineId(line) is not { Length: > 0 and <= 507 } id || id.Any(char.IsWhiteSpace)) continue;
-                int colon = line.IndexOf(':');
-                if (colon > 0 && colon < line.IndexOf('#') && char.IsLetter(line[0])) return id;
-                fallback ??= id;
-            }
-        }
-        return fallback;
-    }
-
-    // Player는 줄 ID만 받으므로 다른 이야기의 같은 ID에도 잘못 이동하지 않게 한다.
-    internal static bool HasUniqueLine(ProjectView project, string story, string id)
-    {
-        bool found = false;
-        foreach (string file in Walk(project.Folder, "game/story"))
-        {
-            if (!file.EndsWith(".yarn", StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var raw in File.ReadLines(ContentUnit.Resolve(project.Folder, file)))
-            {
-                var line = DialogueText(raw);
-                if (line.StartsWith("//", StringComparison.Ordinal) || LineId(line) != id) continue;
-                if (found || !file.StartsWith($"game/story/{story}/", StringComparison.Ordinal)) return false;
-                found = true;
-            }
-        }
-        return found;
-    }
+    internal static string? DialogueExample(string folder) =>
+        Walk(folder,"game/script").Where(p => p.EndsWith(".yarn")).SelectMany(p => File.ReadLines(ContentUnit.Resolve(folder,p)))
+            .Where(line => !line.TrimStart().StartsWith("//") && !line.Contains("#caption"))
+            .Select(line => LineId(DialogueText(line))).FirstOrDefault(id => !string.IsNullOrWhiteSpace(id));
 
     private void ReadYarn(string file)
     {

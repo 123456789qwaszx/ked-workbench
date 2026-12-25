@@ -12,7 +12,7 @@ try {
     $exe = "$Destination/KedWorkbench.exe"
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     $hash = (Get-FileHash "$out/build/KedWorkbench.exe").Hash
-    $meta = @{ version=$version; protocol=1; sha256=$hash } | ConvertTo-Json
+    $meta = @{ version=$version; protocol=2; sha256=$hash.ToLowerInvariant() } | ConvertTo-Json
     if (!(Test-Path $exe) -or (Get-FileHash $exe).Hash -ne $hash) {
         $stage = "$Destination/$([guid]::NewGuid()).tmp"
         Copy-Item "$out/build/KedWorkbench.exe" $stage

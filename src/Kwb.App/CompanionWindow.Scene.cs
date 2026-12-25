@@ -54,7 +54,7 @@ internal sealed partial class CompanionWindow
                 feedback.Text = "";
             shown = next;
             open.IsEnabled = !moving && next != null;
-            title.Text = next == null ? "표시된 대사 대기 중" : $"{next.Reading.Story} · {next.Reading.Line}";
+            title.Text = next == null ? "표시된 대사 대기 중" : $"{next.Reading.Line}";
             commands.Text = next?.Source ?? "현재 작품의 대사 위치를 기다립니다.";
             if (next?.Live is not { } frame)
             {
